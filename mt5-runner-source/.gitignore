@@ -14,3 +14,4 @@ app/src/main/assets/proton-9.0-x86_64.txz
 
 **/target/
 .kotlin/
+node_modules/
