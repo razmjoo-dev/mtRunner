@@ -7,6 +7,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - run: chmod +x gradlew && ./gradlew :app:testDebugUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleDebug --no-daemon
+      # The public release key in .github/signing (see its README). app/build.gradle already
+      # signs the release build type with signingConfigs.upstream; it only needs these two.
+      - name: Signing material
+        run: |
+          echo "LUDASHI_KEYSTORE_PATH=$PWD/.github/signing/upstream.p12" >> "$GITHUB_ENV"
+          echo "LUDASHI_STORE_PASSWORD=$(cat .github/signing/password.txt)" >> "$GITHUB_ENV"
+      - name: Tests and the signed release APK
+        run: chmod +x gradlew && ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease --no-daemon
+      - name: What signed it
+        run: keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | head -8
       - uses: actions/upload-artifact@v4
-        with: { name: mt5-runner-debug, path: app/build/outputs/apk/debug/*.apk }
+        with:
+          name: mt5-runner-release
+          path: app/build/outputs/apk/release/*.apk

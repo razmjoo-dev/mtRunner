@@ -49,12 +49,24 @@ JDK 17 و Android SDK 35 لازم است. فایل‌های بزرگ Proton و i
 </div>
 
 ```
-./gradlew :app:assembleDebug
+./gradlew :app:assembleRelease
 ```
 
 <div dir="rtl">
 
-برای نسخهٔ release متغیرهای `LUDASHI_KEYSTORE_PATH` و `LUDASHI_STORE_PASSWORD` را تنظیم کنید.
+نسخهٔ **release** امضا می‌شود و همان چیزی است که توزیع می‌شود. کلید امضا عمومی است و در
+[`.github/signing/`](.github/signing/README.md) قرار دارد؛ `app/build.gradle` آن را از دو متغیر
+`LUDASHI_KEYSTORE_PATH` و `LUDASHI_STORE_PASSWORD` می‌خواند. برای ساخت محلی:
+
+```
+export LUDASHI_KEYSTORE_PATH="$PWD/.github/signing/upstream.p12"
+export LUDASHI_STORE_PASSWORD="$(cat .github/signing/password.txt)"
+./gradlew :app:assembleRelease
+```
+
+اکشن گیتهاب همین کار را می‌کند: تست‌ها را اجرا می‌کند، `assembleRelease` را می‌سازد، گواهی امضا
+را چاپ می‌کند و APK را به‌عنوان artifact با نام `mt5-runner-release` می‌گذارد.
+
 کتابخانه‌های native آماده در `app/src/main/jniLibs` از انتشار رسمی v5-0-h آمده‌اند؛ برای ساخت دوباره از سورس، `-PbuildNative=true` را اضافه کنید.
 
 </div>
