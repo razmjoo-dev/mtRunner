@@ -2,7 +2,6 @@ package com.winlator.cmod.mt5
 
 import android.content.Context
 import android.util.Log
-import androidx.preference.PreferenceManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
@@ -85,7 +84,7 @@ object HiddenTerminal {
                     listener?.onLive(json)
                 }
 
-                override fun onAnswer(id: String) = listener?.onAnswer(id)
+                override fun onAnswer(id: String) { listener?.onAnswer(id) }
 
                 override fun onClosed(reason: String) = worker.execute { end(app, reason) }
             })

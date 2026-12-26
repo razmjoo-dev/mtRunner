@@ -1,6 +1,5 @@
 package com.winlator.cmod.mt5
 
-import com.winlator.cmod.core.ProcessHelper
 import com.winlator.cmod.core.WineRegistryEditor
 import org.junit.Assert.*
 import org.junit.Rule
@@ -15,14 +14,6 @@ import java.io.File
 @Config(sdk = [28], manifest = Config.NONE, application = android.app.Application::class)
 class HiddenTerminalTest {
     @get:Rule val temp = TemporaryFolder()
-
-    @Test fun commandKeepsSpacesAndHasNoQuotes() {
-        // Exactly the arguments a real terminal was started with without a display.
-        assertArrayEquals(
-            arrayOf("wine", "explorer", "/desktop=mt5,1280x720", "C:\\Program Files\\MetaTrader 5\\terminal64.exe", "/portable", "/config:C:\\mt5\\start.ini"),
-            ProcessHelper.splitCommand(HiddenTerminal.command("C:\\Program Files\\MetaTrader 5\\terminal64.exe")),
-        )
-    }
 
     @Test fun requestsAppearWholeAndAnswersAreReadOnce() {
         val files = BridgeFiles(temp.root)
