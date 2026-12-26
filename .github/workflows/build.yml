@@ -19,18 +19,16 @@ jobs:
           # Maven Central answers 429 from a shared runner now and then: try again before saying so.
           code=0
           for try in 1 2 3; do
-            if ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease \
-                --no-daemon --no-configuration-cache > build.log 2>&1; then
-              code=0
-              break
-            fi
-            code=$?
+            code=0
+            ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease \
+                --no-daemon --no-configuration-cache > build.log 2>&1 || code=$?
+            if [ $code -eq 0 ]; then break; fi
             echo "attempt $try of 3 failed" >&2
             sleep 20
           done
           if [ $code -ne 0 ]; then
-            msg=$(tail -30 build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
-            echo "::error::${msg:0:3000}"
+            msg=$(grep -A18 "What went wrong" build.log | head -24 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            echo "::error::${msg:0:2500}"
             echo "### build" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
             tail -30 build.log >> "$GITHUB_STEP_SUMMARY"
@@ -43,7 +41,7 @@ jobs:
         run: |
           echo "::notice::outputs: $(ls -R app/build/outputs 2>&1 | tr '\n' ' ' | cut -c1-600)"
           echo "::notice::apks: $(find app/build -name '*.apk' 2>&1 | tr '\n' ' ' | cut -c1-400)"
-          echo "::notice::tail: $(tail -6 build.log 2>&1 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g' | cut -c1-700)"
+          echo "::notice::why: $(grep -A18 'What went wrong' build.log 2>&1 | head -22 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g' | cut -c1-900)"
       - uses: actions/upload-artifact@v4
         with:
           name: mt5-runner-release
