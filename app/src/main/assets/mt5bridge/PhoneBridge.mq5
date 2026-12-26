@@ -61,7 +61,7 @@ string   g_doneIds[], g_doneResults[];   // trade requests done already, by the 
 int      g_listener = INVALID_HANDLE;    // the socket the app connects to
 int      g_client   = INVALID_HANDLE;    // the app's connection
 int      g_reply    = INVALID_HANDLE;    // where an answer goes now: a socket, or none for files
-uchar    g_buffer[];                     // bytes of a request read so far
+string   g_rx;                           // text of a request read so far
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -187,10 +187,10 @@ void Reply(const Request &r, const string json)
       string out = json;
       if(r.id != "")
          out = StringSubstr(json, 0, StringLen(json) - 1) + ",\"id\":" + Q(r.id) + "}";
-      uchar bytes[];
-      int length = StringToCharArray(out + "\r\n\r\n", bytes, 0, WHOLE_ARRAY, CP_UTF8);
+      string wire = out + "\r\n\r\n";
+      int length = StringLen(wire);
       if(length > 0)
-         SocketWrite(g_reply, bytes, length);
+         SocketSend(g_reply, wire, length, 0);
       return;
      }
    WriteOut(r.id + ".res", json);
@@ -224,15 +224,14 @@ bool OpenSocket()
   }
 
 //--- Where an empty line ends: the end of a request. -1 while there is none.
-int BlankLine(const uchar &bytes[], const int count)
+int BlankLine(const string data)
   {
-   for(int i = 0; i + 1 < count; i++)
-     {
-      if(bytes[i] == 10 && bytes[i + 1] == 10)
-         return i + 2;
-      if(i + 3 < count && bytes[i] == 13 && bytes[i + 1] == 10 && bytes[i + 2] == 13 && bytes[i + 3] == 10)
-         return i + 4;
-     }
+   int at = StringFind(data, "\r\n\r\n");
+   if(at >= 0)
+      return at + 4;
+   at = StringFind(data, "\n\n");
+   if(at >= 0)
+      return at + 2;
    return -1;
   }
 
@@ -269,39 +268,30 @@ void ServeSocket()
       if(accepted == INVALID_HANDLE)
          return;
       g_client = accepted;
-      ArrayResize(g_buffer, 0);
+      g_rx = "";
       return;
      }
-   uchar chunk[];
-   int got = SocketRead(g_client, chunk, 8192, 0);
+   string chunk = "";
+   int got = SocketReceive(g_client, chunk, 8192, 0);
    if(got < 0)
      {
       SocketClose(g_client);
       g_client = INVALID_HANDLE;
-      ArrayResize(g_buffer, 0);
+      g_rx = "";
       return;
      }
    if(got == 0)
       return;
-   int have = ArraySize(g_buffer);
-   ArrayResize(g_buffer, have + got, 65536);
-   for(int i = 0; i < got; i++)
-      g_buffer[have + i] = chunk[i];
+   g_rx = StringFormat("%s%s", g_rx, chunk);
    while(true)
      {
-      int end = BlankLine(g_buffer, ArraySize(g_buffer));
+      int end = BlankLine(g_rx);
       if(end < 0)
          break;
-      uchar line[];
-      ArrayResize(line, end, 8192);
-      for(int i = 0; i < end; i++)
-         line[i] = g_buffer[i];
-      int rest = ArraySize(g_buffer) - end;
-      for(int i = 0; i < rest; i++)
-         g_buffer[i] = g_buffer[end + i];
-      ArrayResize(g_buffer, rest, 65536);
+      string request = StringSubstr(g_rx, 0, end);
+      g_rx = StringSubstr(g_rx, end);
       Request r;
-      ReadText(CharArrayToString(line), r);
+      ReadText(request, r);
       r.id = Get(r, "id", "");
       r.deadline = GetTickCount64() + HISTORY_WAIT_MS;
       g_reply = g_client;
@@ -378,7 +368,7 @@ void Handle(const Request &r)
    else if(op == "quit")
      {
       // Closing on its own lets MetaTrader save its settings and the account.
-      WriteOut(r.id + ".res", "{\"ok\":true}");
+      Reply(r, "{\"ok\":true}");
       TerminalClose(0);
      }
    else if(op == "live")
@@ -419,18 +409,14 @@ void Hello(const Request &r)
 //--- every symbol of the broker; written row by row, a broker can have ten thousand
 void Symbols(const Request &r)
   {
-   int handle = OpenPart(r.id + ".res");
-   if(handle == INVALID_HANDLE)
-      return;
+   string text = "";
    int total = SymbolsTotal(false);
-   FileWriteString(handle, "{\"ok\":true,\"symbols\":[");
    for(int i = 0; i < total; i++)
      {
       string name = SymbolName(i, false);
-      FileWriteString(handle, (i > 0 ? "," : "") + "[" + Q(name) + "," + Q(SymbolInfoString(name, SYMBOL_DESCRIPTION)) + "," + Q(SymbolInfoString(name, SYMBOL_PATH)) + "," + (SymbolInfoInteger(name, SYMBOL_SELECT) != 0 ? "1" : "0") + "]");
+      text += (i > 0 ? "," : "") + "[" + Q(name) + "," + Q(SymbolInfoString(name, SYMBOL_DESCRIPTION)) + "," + Q(SymbolInfoString(name, SYMBOL_PATH)) + "," + (SymbolInfoInteger(name, SYMBOL_SELECT) != 0 ? "1" : "0") + "]";
      }
-   FileWriteString(handle, "]}");
-   Publish(handle, r.id + ".res");
+   Reply(r, "{\"ok\":true,\"symbols\":[" + text + "]}");
   }
 
 void SymbolSpec(const Request &r)
@@ -528,15 +514,11 @@ bool Bars_(const Request &r)
       if(copied <= 0 && before == 0 && !custom)
          return false;
      }
-   int handle = OpenPart(r.id + ".res");
-   if(handle == INVALID_HANDLE)
-      return true;
    int digits = (int)SymbolInfoInteger(s, SYMBOL_DIGITS);
-   FileWriteString(handle, "{\"ok\":true,\"symbol\":" + Q(s) + ",\"tf\":" + Q(Get(r, "tf")) + ",\"bars\":[");
+   string text = "";
    for(int i = 0; i < copied; i++)
-      FileWriteString(handle, (i > 0 ? "," : "") + Bar(rates[i], digits));
-   FileWriteString(handle, "]}");
-   Publish(handle, r.id + ".res");
+      text += (i > 0 ? "," : "") + Bar(rates[i], digits);
+   Reply(r, "{\"ok\":true,\"symbol\":" + Q(s) + ",\"tf\":" + Q(Get(r, "tf")) + ",\"bars\":[" + text + "]}");
    return true;
   }
 
@@ -609,7 +591,7 @@ void Trade(const Request &r, const string op)
    for(int i = ArraySize(g_doneIds) - 1; i >= 0 && cid != ""; i--)
       if(g_doneIds[i] == cid)
         {
-         WriteOut(r.id + ".res", g_doneResults[i]);
+         Reply(r, g_doneResults[i]);
          return;
         }
    long sent = StringToInteger(Get(r, "time", "0"));
@@ -650,7 +632,7 @@ void Trade(const Request &r, const string op)
       g_doneIds[n] = cid;
       g_doneResults[n] = result;
      }
-   WriteOut(r.id + ".res", result);
+   Reply(r, result);
    WriteLive(true);
   }
 
