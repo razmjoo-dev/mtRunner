@@ -14,7 +14,15 @@ jobs:
           echo "LUDASHI_KEYSTORE_PATH=$PWD/.github/signing/upstream.p12" >> "$GITHUB_ENV"
           echo "LUDASHI_STORE_PASSWORD=$(cat .github/signing/password.txt)" >> "$GITHUB_ENV"
       - name: Tests and the signed release APK
-        run: chmod +x gradlew && ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease --no-daemon
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease --no-daemon > build.log 2>&1
+          code=$?
+          if [ $code -ne 0 ]; then
+            msg=$(tail -30 build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+            echo "::error::${msg:0:3000}"
+          fi
+          exit $code
       - name: What signed it
         run: keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | head -8
       - uses: actions/upload-artifact@v4
