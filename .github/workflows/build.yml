@@ -41,8 +41,9 @@ jobs:
         run: keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | head -8
       - name: Where the APK is
         run: |
-          found=$(find app/build/outputs -name "*.apk" 2>/dev/null | tr '\n' ' ')
-          echo "::notice::APKs: ${found:-none}"
+          echo "::notice::outputs: $(ls -R app/build/outputs 2>&1 | tr '\n' ' ' | cut -c1-600)"
+          echo "::notice::apks: $(find app/build -name '*.apk' 2>&1 | tr '\n' ' ' | cut -c1-400)"
+          echo "::notice::tail: $(tail -6 build.log 2>&1 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g' | cut -c1-700)"
       - uses: actions/upload-artifact@v4
         with:
           name: mt5-runner-release
