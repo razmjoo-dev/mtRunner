@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { defineIndicator as define, type IndicatorDefinition } from '@tradecanvas/core';
 import type { DataSeries, IndicatorFill, IndicatorPlot, IndicatorPlugin } from '@tradecanvas/chart';
-import type { Columns, FromWorker, IndicatorButtons, RunRequest, TimedDrawing, ToWorker } from './protocol';
+import type { ChartFacts, Columns, FromWorker, IndicatorButtons, RunRequest, TimedDrawing, ToWorker } from './protocol';
 
 /**
  * An indicator the user wrote runs here and nowhere else: a worker of its own, with no page, no
@@ -31,7 +31,9 @@ const MOST_LOGS = 40;
 
 let definition: UserDefinition | null = null;
 let plugin: IndicatorPlugin | null = null;
-let around: Pick<RunRequest, 'mtf' | 'chart'> = { mtf: {}, chart: { timeframe: '1m', period: 60_000, symbol: '', point: 0 } };
+/** The chart's facts before the first run: nothing known of the symbol yet. */
+const NO_FACTS: ChartFacts = { timeframe: '1m', period: 60_000, symbol: '', point: 0, contract: 0, tickSize: 0, tickValue: 0, digits: 0, volumeMin: 0, volumeMax: 0, volumeStep: 0, currency: '' };
+let around: Pick<RunRequest, 'mtf' | 'chart'> = { mtf: {}, chart: NO_FACTS };
 let seen: Record<string, unknown> = {};
 let drawn: unknown[] = [];
 let logs = 0;
@@ -97,8 +99,69 @@ function paint({ plots, fills }: UserDefinition) {
 }
 
 type Place = { time?: number; bar?: number; value: number };
-const SHAPES = ['box', 'line', 'label', 'polyline'];
+const SHAPES = ['box', 'line', 'label', 'polyline', 'table'];
 const MOST_DRAWINGS = 6000;
+const MOST_CELLS = 400;
+
+/** A table's corner on the pane; anything else is the top right. */
+const CORNERS = ['top-left', 'top-center', 'top-right', 'middle-left', 'middle-center', 'middle-right', 'bottom-left', 'bottom-center', 'bottom-right'];
+
+/** A number of a shape bounded between `floor` and `limit`; nothing when it is not one. */
+function bounded(of: Record<string, unknown>, key: string, limit: number, floor = 0): Record<string, number> {
+  const value = Number(of[key]);
+  return Number.isFinite(value) ? { [key]: Math.max(floor, Math.min(limit, value)) } : {};
+}
+
+/** A word of a shape that has to be one of a few; nothing when it is not. */
+function oneOf(of: Record<string, unknown>, key: string, allowed: string[]): Record<string, unknown> {
+  return allowed.includes(String(of[key])) ? { [key]: of[key] } : {};
+}
+
+/** A colour of a shape, kept only when it is text. */
+function coloured(of: Record<string, unknown>, key: string): Record<string, unknown> {
+  return typeof of[key] === 'string' ? { [key]: of[key] } : {};
+}
+
+/** A table's text is kept as text: a cell's size and colours are bounded, the rest is dropped. */
+function tableOf(shape: Record<string, unknown>): Record<string, unknown> {
+  const cells = Array.isArray(shape.cells) ? shape.cells.slice(0, MOST_CELLS) : [];
+  const clean = cells.flatMap((cell) => {
+    const c = cell as Record<string, unknown>;
+    const column = Math.floor(Number(c.column));
+    const row = Math.floor(Number(c.row));
+    if (!Number.isFinite(column) || !Number.isFinite(row)) return [];
+    return [{
+      column: Math.max(0, column),
+      row: Math.max(0, row),
+      text: typeof c.text === 'string' ? c.text.slice(0, 400) : '',
+      ...coloured(c, 'color'),
+      ...coloured(c, 'textColor'),
+      ...bounded(c, 'size', 64, 1),
+      ...oneOf(c, 'align', ['left', 'center', 'right']),
+      ...oneOf(c, 'verticalAlign', ['top', 'middle', 'bottom']),
+      ...oneOf(c, 'font', ['monospace']),
+      ...(c.bold ? { bold: true } : {}),
+      ...(c.italic ? { italic: true } : {}),
+      ...bounded(c, 'width', 100),
+      ...bounded(c, 'height', 100),
+      ...bounded(c, 'columnSpan', 32, 1),
+      ...bounded(c, 'rowSpan', 64, 1),
+    }];
+  });
+  return {
+    kind: 'table',
+    // A corner is required: one that is not of the nine becomes the top right.
+    position: CORNERS.includes(String(shape.position)) ? String(shape.position) : 'top-right',
+    columns: Math.min(32, Math.max(1, Math.floor(Number(shape.columns)) || 1)),
+    rows: Math.min(64, Math.max(1, Math.floor(Number(shape.rows)) || 1)),
+    cells: clean,
+    ...coloured(shape, 'background'),
+    ...coloured(shape, 'frameColor'),
+    ...bounded(shape, 'frameWidth', 8),
+    ...coloured(shape, 'borderColor'),
+    ...bounded(shape, 'borderWidth', 8),
+  };
+}
 
 /** The shapes an indicator returned, all placed by time; one with no place is left out. */
 function placed(times: Float64Array): TimedDrawing[] {
@@ -110,6 +173,11 @@ function placed(times: Float64Array): TimedDrawing[] {
   for (const item of drawn.slice(-MOST_DRAWINGS)) {
     const shape = item as { kind: string; from?: Place; to?: Place; at?: Place; points?: Place[] };
     if (!shape || !SHAPES.includes(shape.kind)) throw new Error(`A drawing's kind is one of ${SHAPES.join(', ')}.`);
+    // A table sits in a corner of the pane, not at a time: it is kept as it is.
+    if (shape.kind === 'table') {
+      out.push(tableOf(shape as unknown as Record<string, unknown>) as unknown as TimedDrawing);
+      continue;
+    }
     const ends = shape.kind === 'label' ? { at: place(shape.at) } : shape.kind === 'polyline' ? { points: (shape.points ?? []).map(place).filter((p) => p !== null) } : { from: place(shape.from), to: place(shape.to) };
     if (Object.values(ends).every((end) => end !== null)) out.push({ ...shape, ...ends } as TimedDrawing);
   }

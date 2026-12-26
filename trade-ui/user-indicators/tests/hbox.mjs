@@ -1,4 +1,5 @@
-// hboxMTF.js against what the original drew in MetaTrader (test/DumpBox.mq5, hboxMTF-reference/). node test/hbox.mjs
+// hboxMTF.js against what the original drew in MetaTrader (DumpBox.mq5 and HboxProbe.mq5 here,
+// hboxMTF-reference/ here). node user-indicators/tests/hbox.mjs
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 const at = (name) => new URL(name, import.meta.url);
@@ -9,7 +10,7 @@ const bars = (name) => {
   return { length: all.length, time: column(0, 1000), open: column(1), high: column(2), low: column(3), close: column(4) };
 };
 let indicator;
-new Function('defineIndicator', readFileSync(at('../src/indicators/hboxMTF.js'), 'utf8'))((definition) => (indicator = definition));
+new Function('defineIndicator', readFileSync(at('../hboxMTF.js'), 'utf8'))((definition) => (indicator = definition));
 const inputs = Object.fromEntries(Object.entries(indicator.inputs).map(([name, input]) => [name, input.default]));
 const mtf = { '1m': bars('PERIOD_M1'), '3m': bars('PERIOD_M3'), '5m': bars('PERIOD_M5'), '30m': bars('PERIOD_M30') };
 const out = indicator.calculate({ bars: mtf['5m'], inputs, mtf, chart: { timeframe: '5m', period: 300_000, symbol: 'TESTFX', point: 0.00001 } });

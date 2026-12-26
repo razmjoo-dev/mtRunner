@@ -6,6 +6,7 @@ import { TopBar } from './bar';
 import { SHOWN_ZONE } from './clock';
 import { ConnectScreen } from './connect';
 import { closeTopSheet, confirmSheet, h, ltr, money, openSheet, put, toast, tone } from './dom';
+import { Dock } from './dock';
 import { openIndicatorsSheet } from './editor';
 import { Mt5Execution } from './execution';
 import { DEFAULT_INDICATOR, Library } from './library';
@@ -23,8 +24,11 @@ const root = document.getElementById('app')!;
 const connect = new ConnectScreen(market);
 put(root, connect.el);
 
-/** What of the page itself is kept: the bar open, the crosshair on. */
-const look = { bar: true, crosshair: false };
+/**
+ * What of the page itself is kept: the bar open, the cursor on, and the charts' crosshair sync as
+ * the user left it — the cursor takes that sync over while it is on, and gives it back when it goes.
+ */
+const look = { bar: true, crosshair: false, sync: null as boolean | null };
 try {
   Object.assign(look, JSON.parse(localStorage.getItem(LOOK) ?? '{}'));
 } catch {
@@ -39,6 +43,26 @@ const charts = new Map<ChartWidget, HTMLElement>();
 const active = (): ChartWidget | null => grid?.getActiveWidget() ?? null;
 library.active = () => active()?.getChart() ?? null;
 library.point = (symbol) => market.knownSpec(symbol)?.point ?? 0;
+// What one lot of a symbol is worth, for the indicators that count money (the chart's own timeframe,
+// period and symbol are filled in per run by the plugin).
+library.spec = (symbol) => {
+  const known = market.knownSpec(symbol);
+  if (!known) return undefined;
+  return {
+    point: known.point,
+    contract: known.contract,
+    tickSize: known.tickSize,
+    tickValue: known.tickValue,
+    digits: known.digits,
+    volumeMin: known.volumeMin,
+    volumeMax: known.volumeMax,
+    volumeStep: known.volumeStep,
+    currency: known.profitCurrency,
+    timeframe: '',
+    period: 0,
+    symbol: known.symbol,
+  };
+};
 library.onChange = () => drawButtons();
 
 const chartBox = h('div', { class: 'chart' });
@@ -46,12 +70,6 @@ const bar = new TopBar(
   {
     grid: () => grid,
     setLayout,
-    crosshair: () => look.crosshair,
-    setCrosshair: (on) => {
-      look.crosshair = on;
-      keepLook();
-      for (const widget of charts.keys()) settle(widget);
-    },
     indicators: () => openIndicatorsSheet(library),
     account: accountSheet,
     changed: () => changed(),
@@ -63,7 +81,9 @@ const bar = new TopBar(
   },
 );
 const panel = new TradePanel(market, (symbol) => void active()?.setSymbol(symbol), accountSheet);
-const screen = h('main', { class: 'trade-screen' }, bar.el, h('div', { class: 'stage' }, h('div', { class: 'chart-holder' }, chartBox, panel.button), panel.el));
+// The three circles at the chart's bottom left: the cursor, this panel's button, and the live candle.
+const dock = new Dock({ cursor: () => look.crosshair, setCursor, scrollToLive }, panel.button);
+const screen = h('main', { class: 'trade-screen' }, bar.el, h('div', { class: 'stage' }, h('div', { class: 'chart-holder' }, chartBox, dock.el), panel.el));
 
 function accountSheet(): void {
   const facts = h('div', { class: 'list' });
@@ -182,8 +202,13 @@ async function build(): Promise<void> {
     });
     await ready;
     if (view) await grid.restoreLayout(view).catch(() => {});
-    // The first time, the user's MetaTrader indicator is on the chart; later the charts are as they were left.
-    else if (library.onChart(DEFAULT_INDICATOR).length === 0) library.active()?.addIndicator(DEFAULT_INDICATOR);
+    // The first time, the app's own indicator is on the chart; later the charts are as they were left.
+    else if (DEFAULT_INDICATOR && library.onChart(DEFAULT_INDICATOR).length === 0) library.active()?.addIndicator(DEFAULT_INDICATOR);
+    // The cursor was on when the page was left: it takes the charts' crosshair sync over again.
+    if (look.crosshair) {
+      if (look.sync === null) look.sync = grid.getSync().crosshair;
+      grid.setSync({ crosshair: true });
+    }
     for (const widget of charts.keys()) settle(widget);
     market.onIntervalBars = (symbol, timeframe, bars) => {
       for (const widget of charts.keys()) {
@@ -227,13 +252,58 @@ function adopt(widget: ChartWidget): void {
   settle(widget);
 }
 
-/** Iran's time, and the crosshair as the bar's button has it. */
+/**
+ * The cursor. On: every chart stops following the newest bar and stops fitting its price scale, so
+ * what the crosshair reads does not move under it, and one crosshair is mirrored on every chart —
+ * the prices and each oscillator's pane are read at the same moment, on all of them. Off: the
+ * crosshair is taken away and the charts follow the live bar again.
+ */
+function setCursor(on: boolean): void {
+  if (look.crosshair === on) return;
+  look.crosshair = on;
+  if (grid) {
+    if (on) {
+      look.sync = grid.getSync().crosshair;
+      grid.setSync({ crosshair: true });
+    } else if (look.sync !== null) grid.setSync({ crosshair: look.sync });
+  }
+  keepLook();
+  for (const widget of charts.keys()) {
+    if (!on) {
+      const chart = widget.getChart();
+      chart.setCrosshairPosition(null);
+      chart.setCrosshairTime(null);
+      chart.setAutoScroll(true);
+      chart.setAutoScale(true);
+      chart.scrollToEnd();
+    }
+    settle(widget);
+  }
+  dock.refresh();
+}
+
+/** The newest bar, its candle still moving, back at the right edge of every chart. */
+function scrollToLive(): void {
+  for (const widget of charts.keys()) {
+    const chart = widget.getChart();
+    if (!look.crosshair) chart.setAutoScroll(true);
+    chart.scrollToEnd();
+  }
+}
+
+/** Iran's time, the crosshair and the still view as the dock's cursor button has them. */
 function settle(widget: ChartWidget): void {
   const now = widget.getSettings();
+  const chart = widget.getChart();
   const crosshairMode = look.crosshair ? (now.crosshairMode === 'hidden' ? 'normal' : now.crosshairMode) : 'hidden';
   // The "+" by the prices goes with the crosshair.
-  widget.getChart().setPriceAxisAddButton(look.crosshair);
+  chart.setPriceAxisAddButton(look.crosshair);
   if (now.timezone !== SHOWN_ZONE || now.crosshairMode !== crosshairMode) widget.setSettings({ timezone: SHOWN_ZONE, crosshairMode });
+  // The cursor holds the view still: no following the newest bar, no rescaling the prices.
+  if (look.crosshair) {
+    chart.setAutoScroll(false);
+    chart.setAutoScale(false);
+  }
 }
 
 /** The timeframes new charts start on, each the first that no other chart shows. */
@@ -330,6 +400,7 @@ function refresh(): void {
   panel.setSymbol(widget.getSymbol());
   panel.refresh();
   bar.refresh();
+  dock.refresh();
   drawButtons();
   const dot = () => h('i', { class: `dot ${market.canTrade ? 'ok' : live?.connected ? 'warn' : 'off'}` });
   put(bar.status, dot(), live?.connected ? ltr(live.account.login) : status(), live && ltr(`${money(live.account.equity, live.account.digits)} ${live.account.currency}`), live && live.positions.length > 0 && ltr(money(live.account.profit, live.account.digits), tone(live.account.profit)));

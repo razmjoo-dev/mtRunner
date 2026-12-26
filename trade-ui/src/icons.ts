@@ -17,6 +17,7 @@ const PATHS = {
   trade: 'M6 16V4M3 7l3-3 3 3M14 4v12M11 13l3 3 3-3',
   down: 'M5 8l5 5 5-5',
   up: 'M5 12l5-5 5 5',
+  live: 'M10 2v9M6.5 7.5 10 11l3.5-3.5M3 16.5h14',
 } as const;
 export type IconName = keyof typeof PATHS;
 

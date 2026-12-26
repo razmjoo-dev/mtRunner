@@ -1,9 +1,10 @@
 // Compares the JavaScript port with what the original msMTF.mq5 drew in MetaTrader 5 on the same bars.
+// node user-indicators/tests/compare.mjs user-indicators/tests/msMTF-reference
 import { readFileSync } from 'node:fs';
-const dir = process.argv[2];
+const dir = process.argv[2] ?? new URL('msMTF-reference', import.meta.url).pathname;
 const rows = (f) => readFileSync(`${dir}/${f}.csv`, 'utf8').trim().split(/\r?\n/).map((l) => l.split(',').map(Number));
 const cols = (f) => { const r = rows(f); return { length: r.length, time: r.map((x) => x[0] * 1000), open: r.map((x) => x[1]), high: r.map((x) => x[2]), low: r.map((x) => x[3]), close: r.map((x) => x[4]) }; };
-let def; new Function('defineIndicator', readFileSync(new URL('../src/indicators/msMTF.js', import.meta.url), 'utf8'))((d) => { def = d; });
+let def; new Function('defineIndicator', readFileSync(new URL('../msMTF.js', import.meta.url), 'utf8'))((d) => { def = d; });
 const mtf = { '1m': cols('PERIOD_M1'), '3m': cols('PERIOD_M3'), '5m': cols('PERIOD_M5'), '30m': cols('PERIOD_M30') };
 let bad = 0;
 const MINUTES = { m1: 1, m3: 3, m5: 5, m30: 30 };

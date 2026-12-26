@@ -1,7 +1,8 @@
 import { IndicatorBase, IndicatorValueMap, timeframeToMs } from '@tradecanvas/chart';
 import type { DataSeries, IndicatorComputeContext, IndicatorConfig, IndicatorDescriptor, IndicatorDrawing, IndicatorIntervalRead, IndicatorOutput, IndicatorPluginHost, IndicatorValue, TimeFrame } from '@tradecanvas/commons';
-import type { Columns, FromWorker, IndicatorButtons, RunRequest, TimedDrawing, TimePoint, ToWorker } from './protocol';
+import type { ChartFacts, Columns, FromWorker, IndicatorButtons, RunRequest, TimedDrawing, TimePoint, ToWorker } from './protocol';
 import SandboxWorker from './worker?worker&inline';
+import { validate } from './contract';
 
 /** An indicator that takes longer than this for one run is stopped. */
 const RUN_LIMIT_MS = 6_000;
@@ -49,6 +50,8 @@ export interface Around {
   setLevels(config: IndicatorConfig, levels: number[]): void;
   /** A symbol's smallest price step; 0 when it is not known yet. */
   point(symbol: string): number;
+  /** What one lot of a symbol is worth, and the volumes the broker takes; zeros when unknown. */
+  spec(symbol: string): ChartFacts;
 }
 
 /** One indicator on the chart: its latest lines, and what is still to be worked out. */
@@ -136,6 +139,12 @@ export class SandboxIndicator extends IndicatorBase {
   }
 
   calculate(data: DataSeries, config: IndicatorConfig, context?: IndicatorComputeContext): IndicatorOutput {
+    // A definition that cannot be drawn is told to its author instead of leaving an empty chart.
+    const reason = validate(this.descriptor, this.buttons, config.params);
+    if (reason) {
+      this.events.onProblem?.({ message: reason, line: null });
+      return { values: new IndicatorValueMap(), series: [] };
+    }
     let instance = this.instances.get(config);
     if (!instance) {
       instance = { config, data, asked: '', wanted: '', times: new Float64Array(), output: { values: new IndicatorValueMap(), series: [] }, drawings: [], ranAt: 0, timer: null, levels: '' };
@@ -143,7 +152,7 @@ export class SandboxIndicator extends IndicatorBase {
     }
     instance.data = data;
     instance.context = context;
-    instance.wanted = [stamp(data), JSON.stringify(config.params), config.interval ?? '', this.around.point(config.symbol?.symbol ?? ''), ...this.timeframes.map((tf) => stamp(context?.intervalSeries?.(tf)))].join('|');
+    instance.wanted = [stamp(data), JSON.stringify(config.params), config.interval ?? '', specStamp(this.around.spec(config.symbol?.symbol ?? '')), ...this.timeframes.map((tf) => stamp(context?.intervalSeries?.(tf)))].join('|');
     if (instance.wanted !== instance.asked) this.schedule(instance);
     const lines = this.fitted(instance);
     return instance.drawings.length > 0 ? { ...lines, drawings: onBars(instance.drawings, data) } : lines;
@@ -176,7 +185,7 @@ export class SandboxIndicator extends IndicatorBase {
     for (const tf of this.timeframes) mtf[tf] = columns(context?.intervalSeries?.(tf) ?? []);
     const interval = (config.interval ?? '1m') as TimeFrame;
     const id = ++this.runs;
-    const request: RunRequest = { type: 'run', id, params: { ...config.params }, bars, mtf, chart: { timeframe: interval, period: timeframeToMs(interval), symbol: config.symbol?.symbol ?? '', point: this.around.point(config.symbol?.symbol ?? '') } };
+    const request: RunRequest = { type: 'run', id, params: { ...config.params }, bars, mtf, chart: factsOf(interval, config.symbol?.symbol ?? '', this.around) };
     this.running = { id, instance, times: bars.time.slice(), timer: setTimeout(() => this.tooLong(), RUN_LIMIT_MS) };
     this.worker.postMessage(request satisfies ToWorker, [bars, ...Object.values(mtf)].flatMap(buffersOf));
   }
@@ -254,7 +263,8 @@ function onBars(drawings: readonly TimedDrawing[], data: DataSeries): IndicatorD
   const point = ({ time, value }: TimePoint) => ({ bar: barAt(time), value });
   const out: IndicatorDrawing[] = [];
   for (const drawing of drawings) {
-    if (drawing.kind === 'label') {
+    if (drawing.kind === 'table') out.push(drawing as IndicatorDrawing);
+    else if (drawing.kind === 'label') {
       if (drawing.at.time >= first) out.push({ ...drawing, at: point(drawing.at) } as IndicatorDrawing);
     } else if (drawing.kind === 'polyline') {
       out.push({ ...drawing, points: drawing.points.filter((p) => p.time >= first).map(point) } as IndicatorDrawing);
@@ -264,6 +274,17 @@ function onBars(drawings: readonly TimedDrawing[], data: DataSeries): IndicatorD
     }
   }
   return out;
+}
+
+/** The chart's facts for one run: its timeframe, and what the symbol costs. */
+function factsOf(interval: TimeFrame, symbol: string, around: Around): ChartFacts {
+  const known = around.spec(symbol);
+  return { ...known, timeframe: interval, period: timeframeToMs(interval), symbol };
+}
+
+/** What of the symbol's facts an indicator's answer depends on, for telling one run from the next. */
+function specStamp(spec: ChartFacts): string {
+  return [spec.point, spec.contract, spec.tickSize, spec.tickValue, spec.digits, spec.volumeMin, spec.volumeMax, spec.volumeStep, spec.currency].join(':');
 }
 
 function outputOf(times: Float64Array, lines: Record<string, Float64Array>): IndicatorOutput {

@@ -1,6 +1,9 @@
 import type { IndicatorDescriptor } from '@tradecanvas/chart';
 import type { IndicatorDrawing } from '@tradecanvas/commons';
 
+/** A timeframe in seconds, as TradeCanvas means it. */
+export type Timeframe = number;
+
 /** Bars as columns, the way an indicator reads them. */
 export interface Columns {
   length: number;
@@ -21,6 +24,14 @@ export interface RunRequest {
   chart: ChartFacts;
 }
 
+/**
+ * What the chart is showing, and what the symbol costs.
+ *
+ * The money figures (`contract`, `tickSize`, `tickValue`) are what an indicator that counts
+ * profit and loss needs: without them a price move has no value in the account's currency.
+ * Every one of them is `0` when the broker has not said yet, so an indicator that counts money
+ * is to fall back on something of its own rather than divide by zero.
+ */
 export interface ChartFacts {
   timeframe: string;
   /** One bar, in milliseconds. */
@@ -28,6 +39,20 @@ export interface ChartFacts {
   symbol: string;
   /** The symbol's smallest price step, MetaTrader's `_Point`; 0 when it is not known yet. */
   point: number;
+  /** Units of the base currency one lot holds (100000 for most FX pairs); 0 when unknown. */
+  contract: number;
+  /** The smallest price change the broker quotes; 0 when it is the point or unknown. */
+  tickSize: number;
+  /** The account's money one tick of one lot is worth; 0 when unknown. */
+  tickValue: number;
+  /** Decimals the price is written in. */
+  digits: number;
+  /** The smallest, the biggest and the step of a volume the broker takes, in lots. */
+  volumeMin: number;
+  volumeMax: number;
+  volumeStep: number;
+  /** The account's currency, as the broker names it ('' when unknown). */
+  currency: string;
 }
 
 /** Small buttons on the chart, each of which switches an on/off input of the indicator. */
@@ -43,8 +68,13 @@ export interface TimePoint {
   value: number;
 }
 type Timed<T> = T extends unknown ? { [K in keyof T]: K extends 'from' | 'to' | 'at' ? TimePoint : K extends 'points' ? TimePoint[] : T[K] } : never;
-/** The chart's own shapes, placed by time, so bars loaded later do not move them. */
-export type TimedDrawing = Timed<Extract<IndicatorDrawing, { kind: 'box' | 'line' | 'label' | 'polyline' }>> & {
+/**
+ * The chart's own shapes, placed by time, so bars loaded later do not move them.
+ *
+ * `table` has no place of its own: it sits in a corner of the pane (`position`), which is what
+ * makes it the shape to write figures in.
+ */
+export type TimedDrawing = Timed<Extract<IndicatorDrawing, { kind: 'box' | 'line' | 'label' | 'polyline' | 'table' }>> & {
   /** Drawn behind the candles, by an indicator that has a `background` plot. */
   behind?: boolean;
 };

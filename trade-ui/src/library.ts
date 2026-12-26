@@ -1,7 +1,6 @@
 import type { Chart, TimeFrame } from '@tradecanvas/chart';
-import hboxMTF from './indicators/hboxMTF.js?raw';
-import msMTF from './indicators/msMTF.js?raw';
-import type { IndicatorButtons } from './indicators/protocol';
+import boxBreakout from './indicators/boxBreakout.js?raw';
+import type { ChartFacts, IndicatorButtons } from './indicators/protocol';
 import { SandboxIndicator, type IndicatorEvents, type IndicatorProblem } from './indicators/plugin';
 
 /** An indicator's code, kept on the phone. */
@@ -15,11 +14,13 @@ export interface Script {
 }
 
 const KEY = 'mt5:indicators';
-const BUILT_IN: Script[] = [
-  { id: 'js:msMTF', name: 'MS MTF Osc Panel', code: msMTF, builtIn: true },
-  { id: 'js:hboxMTF', name: 'Hoshdar Box MTF', code: hboxMTF, builtIn: true },
-];
-export const DEFAULT_INDICATOR = BUILT_IN[0].id;
+/**
+ * What comes with the app. The two indicators the author wrote for himself (msMTF and HboxMTF)
+ * are no longer here: they were his own, and their code is given to him to type in himself.
+ */
+const BUILT_IN: Script[] = [{ id: 'js:boxBreakout', name: 'Box Breakout', code: boxBreakout, builtIn: true }];
+/** The one put on the chart the first time; undefined when the app comes with none. */
+export const DEFAULT_INDICATOR: string | undefined = BUILT_IN[0]?.id;
 
 export const TEMPLATE = `// اندیکاتور تازه: تفاوت دو میانگین متحرک
 // bars.open / high / low / close / volume / time  آرایه‌اند؛ آخرین کندل در انتهاست.
@@ -55,6 +56,8 @@ export class Library {
   active: () => Chart | null = () => null;
   /** A symbol's smallest price step, for the indicators that count in points. */
   point: (symbol: string) => number = () => 0;
+  /** What one lot of a symbol is worth, for the indicators that count money. */
+  spec: (symbol: string) => ChartFacts | undefined = () => undefined;
   onChange: () => void = () => {};
 
   constructor() {
@@ -106,6 +109,7 @@ export class Library {
           }
         },
         point: (symbol) => this.point(symbol),
+        spec: (symbol) => factsOf(this.spec(symbol)),
       },
     );
   }
@@ -181,4 +185,24 @@ export class Library {
   reads(chart: Chart): TimeFrame[] {
     return [...new Set([...this.plugins].filter(([id]) => this.onChart(id, chart).length > 0).flatMap(([, plugin]) => [...plugin.timeframes]))];
   }
+}
+
+/** What the app knows of a symbol, with every field it does not know as zero; the chart's own
+ *  timeframe, period and symbol are filled in by the plugin for each run. */
+function factsOf(known: ChartFacts | undefined): ChartFacts {
+  const at = (value: number | undefined): number => (typeof value === 'number' && Number.isFinite(value) ? value : 0);
+  return {
+    timeframe: '',
+    period: 0,
+    symbol: '',
+    point: at(known?.point),
+    contract: at(known?.contract),
+    tickSize: at(known?.tickSize),
+    tickValue: at(known?.tickValue),
+    digits: at(known?.digits),
+    volumeMin: at(known?.volumeMin),
+    volumeMax: at(known?.volumeMax),
+    volumeStep: at(known?.volumeStep),
+    currency: known?.currency ?? '',
+  };
 }
