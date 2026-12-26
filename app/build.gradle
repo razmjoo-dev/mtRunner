@@ -145,9 +145,57 @@ tasks.register("downloadComponentTools") {
         }
     }
 }
+
+/**
+ * The graphics drivers and the container pattern the app unpacks when a container first boots:
+ * `graphics_driver/opengl_zink.tzst` (the OpenGL driver — without it the X server cannot start and
+ * the emulator never comes up), `graphics_driver/wrapper.tzst`, `graphics_driver/extra_libs.tzst`,
+ * `layers.tzst` and `container_pattern_common.tzst`. They are far too big to keep in the repository,
+ * so they are fetched from the upstream project at build time, like Proton and imagefs are.
+ */
+tasks.register("downloadWinlatorAssets") {
+    def assetsDir = new File(project.rootDir, ["app", "src", "main", "assets"].join(File.separator))
+    String base = "https://raw.githubusercontent.com/StevenMXZ/Winlator-Ludashi/5.0/app/src/main/assets/"
+    def wanted = [
+            "container_pattern_common.tzst",
+            "layers.tzst",
+            "graphics_driver/wrapper.tzst",
+            "graphics_driver/extra_libs.tzst",
+            "graphics_driver/opengl_zink.tzst",
+    ]
+    inputs.property("base", base)
+    doLast {
+        wanted.each { name ->
+            File target = new File(assetsDir, name)
+            target.parentFile.mkdirs()
+            if (target.isFile() && target.length() > 0) return
+            File part = new File(target.parentFile, target.name + ".part")
+            Exception last = null
+            for (int attempt = 1; attempt <= 3; attempt++) {
+                try {
+                    new URL(base + name).withInputStream { input ->
+                        part.withOutputStream { output -> output << input }
+                    }
+                    if (part.length() == 0) throw new GradleException("Empty download: " + name)
+                    java.nio.file.Files.move(part.toPath(), target.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    last = null
+                    break
+                } catch (Exception error) {
+                    last = error
+                    part.delete()
+                    if (attempt < 3) Thread.sleep(3000L * attempt)
+                }
+            }
+            if (last != null) throw new GradleException("Could not download " + name, last)
+        }
+    }
+}
+
 downloadProton.dependsOn(downloadImageFS)
 preBuild.dependsOn(downloadProton)
 preBuild.dependsOn(downloadComponentTools)
+preBuild.dependsOn(downloadWinlatorAssets)
 
 android {
     sourceSets.main.jniLibs.srcDir(layout.buildDirectory.dir("generated/component-tools"))
