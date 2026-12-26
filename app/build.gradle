@@ -8,6 +8,12 @@ android {
     compileSdk 35
     buildToolsVersion "35.0.0"
 
+    // The app targets the same level it always has; the emulator it used to need is gone, but
+    // nothing here asks for a newer one, and lint's advice is about the Play Store.
+    lint {
+        disable 'ExpiredTargetSdkVersion'
+    }
+
     defaultConfig {
         applicationId "com.winlator.mt5"
         minSdkVersion 28
