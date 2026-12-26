@@ -69,9 +69,8 @@ int OnInit()
    FolderCreate("bridge");
    FolderCreate("bridge\\in");
    FolderCreate("bridge\\out");
-   g_listener = SocketListen(SOCKET_HOST, SOCKET_PORT);
-   if(g_listener == INVALID_HANDLE)
-      Print("PhoneBridge: no socket on ", SOCKET_HOST, ":", SOCKET_PORT, " (error ", GetLastError(), ")");
+   if(!OpenSocket())
+      Print("PhoneBridge: no socket on port ", SOCKET_PORT, " (error ", GetLastError(), ")");
    if(!EventSetMillisecondTimer(TIMER_MS))
       return INIT_FAILED;
    WriteLive(true);
@@ -207,6 +206,23 @@ void Refuse(const Request &r, const string code, const string message)
 //+------------------------------------------------------------------+
 //| The socket the app may use instead of files                      |
 //+------------------------------------------------------------------+
+//--- Makes the socket and tells it to wait for the app on its port.
+bool OpenSocket()
+  {
+   if(g_listener != INVALID_HANDLE)
+      return true;
+   g_listener = SocketCreate();
+   if(g_listener == INVALID_HANDLE)
+      return false;
+   if(!SocketListen(g_listener, SOCKET_PORT))
+     {
+      SocketClose(g_listener);
+      g_listener = INVALID_HANDLE;
+      return false;
+     }
+   return true;
+  }
+
 //--- Where an empty line ends: the end of a request. -1 while there is none.
 int BlankLine(const uchar &bytes[], const int count)
   {
@@ -245,15 +261,11 @@ void ReadText(const string text, Request &r)
 //--- One app at a time: the first connection is served until it goes away.
 void ServeSocket()
   {
-   if(g_listener == INVALID_HANDLE)
-     {
-      g_listener = SocketListen(SOCKET_HOST, SOCKET_PORT);
-      if(g_listener == INVALID_HANDLE)
-         return;
-     }
+   if(!OpenSocket())
+      return;
    if(g_client == INVALID_HANDLE)
      {
-      int accepted = SocketAccept(g_listener);
+      int accepted = SocketAccept(g_listener, 0);
       if(accepted == INVALID_HANDLE)
          return;
       g_client = accepted;
