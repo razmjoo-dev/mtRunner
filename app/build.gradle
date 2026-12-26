@@ -147,21 +147,67 @@ tasks.register("downloadComponentTools") {
 }
 
 /**
- * The graphics drivers and the container pattern the app unpacks when a container first boots:
- * `graphics_driver/opengl_zink.tzst` (the OpenGL driver — without it the X server cannot start and
- * the emulator never comes up), `graphics_driver/wrapper.tzst`, `graphics_driver/extra_libs.tzst`,
- * `layers.tzst` and `container_pattern_common.tzst`. They are far too big to keep in the repository,
- * so they are fetched from the upstream project at build time, like Proton and imagefs are.
+ * The assets of the app that are binaries and far too big to keep in the repository: the graphics
+ * drivers, the sound drivers, the wrappers, the emulators and the container patterns. They are
+ * fetched from the upstream project at build time, the way Proton and imagefs already are.
+ *
+ * Without them the app breaks in ways that are hard to read: `graphics_driver/opengl_zink.tzst`
+ * missing makes the X server fail with "Cannot install bundled OpenGL driver" and the emulator
+ * never starts, while the wrappers and the sound drivers fail silently.
  */
 tasks.register("downloadWinlatorAssets") {
     def assetsDir = new File(project.rootDir, ["app", "src", "main", "assets"].join(File.separator))
     String base = "https://raw.githubusercontent.com/StevenMXZ/Winlator-Ludashi/5.0/app/src/main/assets/"
     def wanted = [
+            // The container itself
             "container_pattern_common.tzst",
             "layers.tzst",
+            "proton-9.0-arm64ec_container_pattern.tzst",
+            "proton-9.0-x86_64_container_pattern.tzst",
+            // Sound and input
+            "alsa.tzst",
+            "input_dlls.tzst",
+            // Graphics drivers
+            "graphics_driver/opengl_zink.tzst",
             "graphics_driver/wrapper.tzst",
             "graphics_driver/extra_libs.tzst",
-            "graphics_driver/opengl_zink.tzst",
+            "graphics_driver/adrenotools-turnip27.0.0.tzst",
+            "graphics_driver/gladio/source.json",
+            "graphics_driver/gladio/libGL.so.1",
+            "graphics_driver/gladio/LICENSE.LGPL-2.1",
+            "graphics_driver/gladio/LICENSE.ucpp",
+            // The wrappers the DX settings offer
+            "dxwrapper/dxvk-1.10.3.tzst",
+            "dxwrapper/dxvk-2.3.1.tzst",
+            "dxwrapper/d8vk-1.0.tzst",
+            "dxwrapper/vkd3d-2.8.tzst",
+            "dxwrapper/vkd3d-2.14.1.tzst",
+            "ddrawrapper/nglide.tzst",
+            "ddrawrapper/d7vk.tzst",
+            "ddrawrapper/dd7to9.tzst",
+            "ddrawrapper/cnc-ddraw.tzst",
+            // The emulators
+            "box64/box64-0.4.5.tzst",
+            "wowbox64/wowbox64-0.4.2.tzst",
+            "fexcore/fexcore-2611.tzst",
+            // Windows components
+            "wincomponents/direct3d.tzst",
+            "wincomponents/directshow.tzst",
+            "wincomponents/xaudio.tzst",
+            "wincomponents/vcrun2010.tzst",
+            "wincomponents/directsound.tzst",
+            "wincomponents/directplay.tzst",
+            "wincomponents/directmusic.tzst",
+            "wincomponents/ddraw.tzst",
+            // Steam, for the containers that use it
+            "ludashisteam/bionic/valve-steam-x86_64.tzst",
+            "ludashisteam/bionic/steamservice.dll",
+            "ludashisteam/bionic/steamservice.exe",
+            "ludashisteam/bionic/steam.exe",
+            "ludashisteam/bionic/service_current_versions.vdf",
+            "ludashisteam/bionic/service_minimum_versions.vdf",
+            // Licences
+            "licenses/inter.txt",
     ]
     inputs.property("base", base)
     doLast {

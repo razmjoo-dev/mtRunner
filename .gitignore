@@ -17,8 +17,15 @@ app/src/main/assets/proton-9.0-x86_64.txz
 node_modules/
 
 /trade-ui/dist/
-/app/src/main/assets/imagefs.tar.zst
-/app/src/main/assets/proton-11.0-7-arm64ec.tar.zst
-/app/src/main/assets/container_pattern_common.tzst
-/app/src/main/assets/layers.tzst
+# Big binaries fetched at build time (see downloadWinlatorAssets in app/build.gradle)
+/app/src/main/assets/*.tzst
+/app/src/main/assets/*.tar.zst
 /app/src/main/assets/graphics_driver/
+/app/src/main/assets/box64/
+/app/src/main/assets/ddrawrapper/
+/app/src/main/assets/dxwrapper/
+/app/src/main/assets/fexcore/
+/app/src/main/assets/wowbox64/
+/app/src/main/assets/ludashisteam/
+/app/src/main/assets/licenses/
+/app/src/main/assets/wincomponents/*.tzst
