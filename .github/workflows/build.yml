@@ -16,11 +16,15 @@ jobs:
       - name: Tests and the signed release APK
         run: |
           chmod +x gradlew
-          ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease --no-daemon > build.log 2>&1
-          code=$?
+          code=0
+          ./gradlew :app:testReleaseUnitTest --tests 'com.winlator.cmod.mt5.*' :app:assembleRelease --no-daemon > build.log 2>&1 || code=$?
           if [ $code -ne 0 ]; then
-            msg=$(tail -30 build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g; s/\n/%0A/g')
+            msg=$(tail -30 build.log | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
             echo "::error::${msg:0:3000}"
+            echo "### build" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            tail -30 build.log >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
           fi
           exit $code
       - name: What signed it
