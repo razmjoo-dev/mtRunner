@@ -179,13 +179,17 @@ void WriteOut(const string name, const string text)
    Publish(handle, name);
   }
 
-//--- One answer, to the socket that asked or to a file.
+//--- One answer, to the socket that asked or to a file. Over a socket the answer says which
+//--- request it answers, so a slow one can still be matched to the page that asked for it.
 void Reply(const Request &r, const string json)
   {
    if(g_reply != INVALID_HANDLE)
      {
+      string out = json;
+      if(r.id != "")
+         out = StringSubstr(json, 0, StringLen(json) - 1) + ",\"id\":" + Q(r.id) + "}";
       uchar bytes[];
-      int length = StringToCharArray(json + "\r\n\r\n", bytes, 0, WHOLE_ARRAY, CP_UTF8);
+      int length = StringToCharArray(out + "\r\n\r\n", bytes, 0, WHOLE_ARRAY, CP_UTF8);
       if(length > 0)
          SocketWrite(g_reply, bytes, length);
       return;
@@ -286,7 +290,7 @@ void ServeSocket()
       ArrayResize(g_buffer, rest, 65536);
       Request r;
       ReadText(CharArrayToString(line), r);
-      r.id = "sock";
+      r.id = Get(r, "id", "");
       r.deadline = GetTickCount64() + HISTORY_WAIT_MS;
       g_reply = g_client;
       Handle(r);
