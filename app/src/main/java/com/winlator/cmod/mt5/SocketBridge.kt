@@ -161,7 +161,7 @@ class SocketBridge(private val listener: Listener) {
         const val HOST = "127.0.0.1"
         const val PORT = 5500
         const val CONNECT_TIMEOUT_MS = 3_000
-        const val RETRY_MS = 1_500
+        const val RETRY_MS = 1_500L
         const val LIVE_MS = 250L
     }
 }
