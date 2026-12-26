@@ -39,6 +39,10 @@ jobs:
           exit $code
       - name: What signed it
         run: keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | head -8
+      - name: Where the APK is
+        run: |
+          found=$(find app/build/outputs -name "*.apk" 2>/dev/null | tr '\n' ' ')
+          echo "::notice::APKs: ${found:-none}"
       - uses: actions/upload-artifact@v4
         with:
           name: mt5-runner-release
