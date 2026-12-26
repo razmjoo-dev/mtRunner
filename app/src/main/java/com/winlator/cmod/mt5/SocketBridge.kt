@@ -7,6 +7,7 @@ import java.io.BufferedWriter
 import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.Locale
@@ -19,10 +20,13 @@ import java.util.concurrent.atomic.AtomicLong
  * Talks to MetaTrader through its expert advisor, over a socket on the phone's own loopback.
  *
  * The terminal runs where the user put it — a Winlator installed separately on the phone — and
- * this app is only the screen. It connects to `127.0.0.1:5500`, sends each request as
- * `key=value` lines ended by an empty line, and reads one JSON document per answer, ended by an
- * empty line. The expert names the request it answers, so an answer can be matched to the request
- * that asked for it however long it took.
+ * this app is only the screen. **This side listens** on `127.0.0.1:5500` and the expert connects
+ * to it, because MetaTrader's socket API has no listen/accept in it: an expert can only open a
+ * connection, never wait for one.
+ *
+ * A request is `key=value` lines ended by an empty line; an answer is one JSON document ended by
+ * an empty line. The expert names the request it answers, so an answer can be matched to the
+ * request that asked for it however long it took.
  */
 class SocketBridge(private val listener: Listener) {
     interface Listener {
@@ -41,19 +45,21 @@ class SocketBridge(private val listener: Listener) {
     private val answers = ConcurrentHashMap<String, ByteArray>()
     private val next = AtomicLong(System.currentTimeMillis() / 1000 % 50_000_000)
 
+    @Volatile private var server: ServerSocket? = null
     @Volatile private var socket: Socket? = null
     @Volatile private var writer: BufferedWriter? = null
     @Volatile private var reader: BufferedReader? = null
 
-    /** Connects, and keeps connecting while it is asked to. */
+    /** Listens, and keeps listening while it is asked to. */
     fun open() {
         if (!running.compareAndSet(false, true)) return
-        executor.execute { connect() }
+        executor.execute { listen() }
     }
 
     fun close() {
         running.set(false)
         runCatching { socket?.close() }
+        runCatching { server?.close() }
         executor.shutdownNow()
     }
 
@@ -90,27 +96,47 @@ class SocketBridge(private val listener: Listener) {
         }
     }
 
-    private fun connect() {
+    /**
+     * Waits for the expert. Every connection is served until it goes away, then this waits again:
+     * the expert reconnects on its own, so a terminal that is restarted finds the app again.
+     */
+    private fun listen() {
+        val opened = try {
+            ServerSocket().apply {
+                bind(InetSocketAddress(HOST, PORT), 1)
+                soTimeout = ACCEPT_TIMEOUT_MS
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Cannot listen on $HOST:$PORT", e)
+            listener.onClosed("the app could not open port $PORT: ${e.message}")
+            return
+        }
+        server = opened
+        Log.i(TAG, "Listening on $HOST:$PORT for the expert")
         while (running.get()) {
+            val accepted = try {
+                opened.accept()
+            } catch (e: Exception) {
+                if (!running.get()) break
+                continue
+            }
             try {
-                val opened = Socket()
-                opened.connect(InetSocketAddress(HOST, PORT), CONNECT_TIMEOUT_MS)
-                opened.tcpNoDelay = true
-                socket = opened
-                writer = BufferedWriter(OutputStreamWriter(opened.getOutputStream(), StandardCharsets.UTF_8))
-                reader = BufferedReader(InputStreamReader(opened.getInputStream(), StandardCharsets.UTF_8))
+                accepted.tcpNoDelay = true
+                socket = accepted
+                writer = BufferedWriter(OutputStreamWriter(accepted.getOutputStream(), StandardCharsets.UTF_8))
+                reader = BufferedReader(InputStreamReader(accepted.getInputStream(), StandardCharsets.UTF_8))
                 serve()
             } catch (e: Exception) {
-                Log.d(TAG, "Not connected: ${e.message}")
+                Log.d(TAG, "The expert's connection ended: ${e.message}")
             } finally {
-                runCatching { socket?.close() }
+                runCatching { accepted.close() }
                 socket = null
                 writer = null
                 reader = null
             }
-            if (!running.get()) return
-            Thread.sleep(RETRY_MS)
         }
+        runCatching { opened.close() }
+        server = null
     }
 
     /** Reads answers while it asks for what is true now, until the connection goes. */
@@ -160,8 +186,7 @@ class SocketBridge(private val listener: Listener) {
         const val TAG = "SocketBridge"
         const val HOST = "127.0.0.1"
         const val PORT = 5500
-        const val CONNECT_TIMEOUT_MS = 3_000
-        const val RETRY_MS = 1_500L
+        const val ACCEPT_TIMEOUT_MS = 500
         const val LIVE_MS = 250L
     }
 }

@@ -28,6 +28,8 @@
 #define LIVE_MS          120      // the shortest time between two live.json
 #define HEARTBEAT_MS     2000     // live.json is written at least this often
 #define HISTORY_WAIT_MS  15000    // how long a history request waits for the server
+#define CONNECT_TIMEOUT_MS 200    // how long to try to reach the app before giving up for now
+#define SOCKET_IDLE_MS    10000   // no word from the app for this long: the connection is gone
 #define MAX_BARS         50000
 #define TRADE_MAX_AGE    10       // seconds: an older trade request is refused, never executed late
 
@@ -58,9 +60,9 @@ string   g_last = "";
 ulong    g_lastWrite = 0, g_lastLook = 0;
 long     g_count = 0;
 string   g_doneIds[], g_doneResults[];   // trade requests done already, by the app's own id
-int      g_listener = INVALID_HANDLE;    // the socket the app connects to
-int      g_client   = INVALID_HANDLE;    // the app's connection
+int      g_sock     = INVALID_HANDLE;    // the connection to the app
 int      g_reply    = INVALID_HANDLE;    // where an answer goes now: a socket, or none for files
+ulong    g_lastByte = 0;                 // when a byte last came from the app
 string   g_rx;                           // text of a request read so far
 
 //+------------------------------------------------------------------+
@@ -80,12 +82,7 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
-   if(g_client != INVALID_HANDLE)
-      SocketClose(g_client);
-   if(g_listener != INVALID_HANDLE)
-      SocketClose(g_listener);
-   g_client = INVALID_HANDLE;
-   g_listener = INVALID_HANDLE;
+   CloseSocket();
   }
 
 void OnTick() { WriteLive(false); }
@@ -187,10 +184,10 @@ void Reply(const Request &r, const string json)
       string out = json;
       if(r.id != "")
          out = StringSubstr(json, 0, StringLen(json) - 1) + ",\"id\":" + Q(r.id) + "}";
-      string wire = out + "\r\n\r\n";
-      int length = StringLen(wire);
+      uchar bytes[];
+      int length = StringToCharArray(out + "\r\n\r\n", bytes, 0, WHOLE_ARRAY, CP_UTF8);
       if(length > 0)
-         SocketSend(g_reply, wire, length, 0);
+         SocketSend(g_reply, bytes, (uint)length);
       return;
      }
    WriteOut(r.id + ".res", json);
@@ -206,21 +203,35 @@ void Refuse(const Request &r, const string code, const string message)
 //+------------------------------------------------------------------+
 //| The socket the app may use instead of files                      |
 //+------------------------------------------------------------------+
-//--- Makes the socket and tells it to wait for the app on its port.
+//--- Opens the connection to the app and keeps it open.
+//--- MetaTrader's socket API has no listen and no accept: an expert can open a connection, never
+//--- wait for one. So the app listens on the port and this expert is the one that connects, as
+//--- soon as the app is there and again after it is restarted.
 bool OpenSocket()
   {
-   if(g_listener != INVALID_HANDLE)
+   if(g_sock != INVALID_HANDLE)
       return true;
-   g_listener = SocketCreate();
-   if(g_listener == INVALID_HANDLE)
+   int opened = SocketCreate();
+   if(opened == INVALID_HANDLE)
       return false;
-   if(!SocketListen(g_listener, SOCKET_PORT))
+   if(!SocketConnect(opened, SOCKET_HOST, SOCKET_PORT, CONNECT_TIMEOUT_MS))
      {
-      SocketClose(g_listener);
-      g_listener = INVALID_HANDLE;
+      SocketClose(opened);
       return false;
      }
+   g_sock = opened;
+   g_lastByte = GetTickCount64();
    return true;
+  }
+
+//--- Drops the connection; the next tick opens it again.
+void CloseSocket()
+  {
+   if(g_sock != INVALID_HANDLE)
+      SocketClose(g_sock);
+   g_sock = INVALID_HANDLE;
+   g_reply = INVALID_HANDLE;
+   g_rx = "";
   }
 
 //--- Where an empty line ends: the end of a request. -1 while there is none.
@@ -262,27 +273,24 @@ void ServeSocket()
   {
    if(!OpenSocket())
       return;
-   if(g_client == INVALID_HANDLE)
+   //--- The app asks for what is true now several times a second. Nothing at all for long enough
+   //--- means the app went away, and a connection to something gone is closed and opened again.
+   if(GetTickCount64() - g_lastByte > SOCKET_IDLE_MS)
      {
-      int accepted = SocketAccept(g_listener, 0);
-      if(accepted == INVALID_HANDLE)
-         return;
-      g_client = accepted;
-      g_rx = "";
+      CloseSocket();
       return;
      }
-   string chunk = "";
-   int got = SocketReceive(g_client, chunk, 8192, 0);
+   uchar chunk[];
+   int got = SocketRead(g_sock, chunk, 8192, 0);
    if(got < 0)
      {
-      SocketClose(g_client);
-      g_client = INVALID_HANDLE;
-      g_rx = "";
+      CloseSocket();
       return;
      }
    if(got == 0)
       return;
-   g_rx = StringFormat("%s%s", g_rx, chunk);
+   g_lastByte = GetTickCount64();
+   g_rx = StringFormat("%s%s", g_rx, CharArrayToString(chunk, 0, got));
    while(true)
      {
       int end = BlankLine(g_rx);
@@ -294,7 +302,7 @@ void ServeSocket()
       ReadText(request, r);
       r.id = Get(r, "id", "");
       r.deadline = GetTickCount64() + HISTORY_WAIT_MS;
-      g_reply = g_client;
+      g_reply = g_sock;
       Handle(r);
       g_reply = INVALID_HANDLE;
      }

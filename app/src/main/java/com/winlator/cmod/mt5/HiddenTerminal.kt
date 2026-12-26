@@ -12,8 +12,9 @@ import java.util.concurrent.TimeUnit
  * MetaTrader, as the trading page sees it.
  *
  * The terminal is not this app's: it runs in a Winlator the user installed separately, and its
- * expert advisor listens on a socket of the phone's own loopback. This object is the app's end of
- * that socket — it starts nothing, opens no Wine, and keeps nothing of the account.
+ * expert advisor connects to a socket the app listens on, on the phone's own loopback. This object
+ * is the app's end of that socket — it starts nothing, opens no Wine, and keeps nothing of the
+ * account.
  */
 @Suppress("StaticFieldLeak") // Only the application context is kept.
 object HiddenTerminal {
