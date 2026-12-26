@@ -83,7 +83,12 @@ object HiddenTerminal {
 
                 override fun onAnswer(id: String) { listener?.onAnswer(id) }
 
-                override fun onClosed(reason: String) = worker.execute { end(app, reason) }
+                override fun onClosed(reason: String) {
+                    // An empty reason means the expert's connection went away, which is normal:
+                    // the app keeps listening and the expert connects again. Only a reason that
+                    // says why this side could not listen ends the session.
+                    if (reason.isNotEmpty()) worker.execute { end(app, reason) }
+                }
             })
             bridge = socket
             tell(app)
