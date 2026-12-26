@@ -29,9 +29,6 @@ import java.util.concurrent.atomic.AtomicLong
  * request that asked for it however long it took.
  */
 class SocketBridge(private val listener: Listener) {
-    /** The port the app listens on; the expert connects to it. */
-    const val PORT = 5500
-
     interface Listener {
         /** What is true now, as one JSON document. */
         fun onLive(json: String)
@@ -218,12 +215,15 @@ class SocketBridge(private val listener: Listener) {
         if (json.has("n") && json.has("clock")) listener.onLive(document)
     }
 
-    private companion object {
-        const val TAG = "SocketBridge"
-        const val HOST = "127.0.0.1"
-        const val ACCEPT_TIMEOUT_MS = 500
-        const val BIND_WAIT_MS = 30_000L
-        const val BIND_RETRY_MS = 1_000L
+    companion object {
+        /** The port the app listens on; the expert connects to it. */
+        const val PORT = 5500
+
+        private const val TAG = "SocketBridge"
+        private const val HOST = "127.0.0.1"
+        private const val ACCEPT_TIMEOUT_MS = 500
+        private const val BIND_WAIT_MS = 30_000L
+        private const val BIND_RETRY_MS = 1_000L
         const val LIVE_MS = 250L
     }
 }
