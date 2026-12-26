@@ -29,3 +29,7 @@ node_modules/
 /app/src/main/assets/ludashisteam/
 /app/src/main/assets/licenses/
 /app/src/main/assets/wincomponents/*.tzst
+# ... except the PulseAudio package, which the upstream project does not have: the app wants the
+# GameNative build (libpulseaudio.so), and upstream's pulseaudio.tzst is a different package. Drop
+# the original file here and it will be committed with the repository.
+!/app/src/main/assets/pulseaudio-gamenative-*.tzst
