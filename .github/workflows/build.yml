@@ -42,4 +42,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: mt5-runner-release
+          if-no-files-found: error
           path: app/build/outputs/apk/release/*.apk
