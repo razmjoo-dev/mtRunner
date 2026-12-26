@@ -29,6 +29,9 @@ import java.util.concurrent.atomic.AtomicLong
  * request that asked for it however long it took.
  */
 class SocketBridge(private val listener: Listener) {
+    /** The port the app listens on; the expert connects to it. */
+    const val PORT = 5500
+
     interface Listener {
         /** What is true now, as one JSON document. */
         fun onLive(json: String)
@@ -47,6 +50,15 @@ class SocketBridge(private val listener: Listener) {
 
     @Volatile private var server: ServerSocket? = null
     @Volatile private var socket: Socket? = null
+    /** Whether a connection from the expert is open right now. */
+    @Volatile var connected = false
+        private set
+    /** Whether any answer has come back from the expert at all. */
+    @Volatile var answered = false
+        private set
+    /** Why this side stopped listening, when it could not. */
+    @Volatile var problem = ""
+        private set
     @Volatile private var writer: BufferedWriter? = null
     @Volatile private var reader: BufferedReader? = null
 
@@ -101,14 +113,8 @@ class SocketBridge(private val listener: Listener) {
      * the expert reconnects on its own, so a terminal that is restarted finds the app again.
      */
     private fun listen() {
-        val opened = try {
-            ServerSocket().apply {
-                bind(InetSocketAddress(HOST, PORT), 1)
-                soTimeout = ACCEPT_TIMEOUT_MS
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Cannot listen on $HOST:$PORT", e)
-            listener.onClosed("the app could not open port $PORT: ${e.message}")
+        val opened = bind() ?: run {
+            listener.onClosed(problem)
             return
         }
         server = opened
@@ -122,6 +128,7 @@ class SocketBridge(private val listener: Listener) {
             }
             try {
                 accepted.tcpNoDelay = true
+                connected = true
                 socket = accepted
                 writer = BufferedWriter(OutputStreamWriter(accepted.getOutputStream(), StandardCharsets.UTF_8))
                 reader = BufferedReader(InputStreamReader(accepted.getInputStream(), StandardCharsets.UTF_8))
@@ -130,9 +137,11 @@ class SocketBridge(private val listener: Listener) {
                 Log.d(TAG, "The expert's connection ended: ${e.message}")
             } finally {
                 runCatching { accepted.close() }
+                connected = false
                 socket = null
                 writer = null
                 reader = null
+                Log.i(TAG, "The expert's connection ended")
             }
         }
         runCatching { opened.close() }
@@ -156,6 +165,32 @@ class SocketBridge(private val listener: Listener) {
         }
     }
 
+    /**
+     * Opens the port. A port that was just used can still be held by the connection that used it,
+     * so a refusal is tried again for a while rather than reported at once.
+     */
+    private fun bind(): ServerSocket? {
+        val until = System.currentTimeMillis() + BIND_WAIT_MS
+        while (running.get()) {
+            try {
+                return ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(HOST, PORT), 1)
+                    soTimeout = ACCEPT_TIMEOUT_MS
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Port $PORT is taken: ${e.message}")
+                if (System.currentTimeMillis() > until) {
+                    problem = "port $PORT is taken by something else: ${e.message}"
+                    return null
+                }
+                Thread.sleep(BIND_RETRY_MS)
+            }
+        }
+        problem = "stopped"
+        return null
+    }
+
     /** One JSON document: lines up to an empty one. */
     private fun readDocument(): String? {
         val inReader = reader ?: return null
@@ -171,6 +206,7 @@ class SocketBridge(private val listener: Listener) {
     }
 
     private fun dispatch(document: String) {
+        answered = true
         val json = runCatching { JSONObject(document) }.getOrNull() ?: return
         val id = json.optString("id", "")
         if (id.isNotEmpty()) {
@@ -185,8 +221,9 @@ class SocketBridge(private val listener: Listener) {
     private companion object {
         const val TAG = "SocketBridge"
         const val HOST = "127.0.0.1"
-        const val PORT = 5500
         const val ACCEPT_TIMEOUT_MS = 500
+        const val BIND_WAIT_MS = 30_000L
+        const val BIND_RETRY_MS = 1_000L
         const val LIVE_MS = 250L
     }
 }

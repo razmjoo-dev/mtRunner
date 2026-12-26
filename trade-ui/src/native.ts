@@ -43,6 +43,14 @@ export interface NativeState {
   problem: string;
   /** The latest lines of MetaTrader's own journal. */
   journal: string[];
+  /** Whether this app is listening on its port, waiting for the expert. */
+  listening?: boolean;
+  /** Whether the expert has opened a connection to this app. */
+  connected?: boolean;
+  /** Whether any answer has come back from the expert. */
+  answered?: boolean;
+  /** The port the expert connects to. */
+  port?: number;
 }
 
 export const EMPTY_STATE: NativeState = { phase: 'stopped', terminals: [], terminal: '', login: '', server: '', problem: '', journal: [] };

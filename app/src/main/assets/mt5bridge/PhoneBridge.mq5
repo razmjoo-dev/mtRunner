@@ -64,6 +64,7 @@ int      g_sock     = INVALID_HANDLE;    // the connection to the app
 int      g_reply    = INVALID_HANDLE;    // where an answer goes now: a socket, or none for files
 ulong    g_lastByte = 0;                 // when a byte last came from the app
 string   g_rx;                           // text of a request read so far
+string   g_state = "";                   // the last thing said on the chart
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -83,6 +84,7 @@ void OnDeinit(const int reason)
   {
    EventKillTimer();
    CloseSocket();
+   Comment("");
   }
 
 void OnTick() { WriteLive(false); }
@@ -186,8 +188,12 @@ void Reply(const Request &r, const string json)
          out = StringSubstr(json, 0, StringLen(json) - 1) + ",\"id\":" + Q(r.id) + "}";
       uchar bytes[];
       int length = StringToCharArray(out + "\r\n\r\n", bytes, 0, WHOLE_ARRAY, CP_UTF8);
-      if(length > 0)
-         SocketSend(g_reply, bytes, (uint)length);
+      if(length > 0 && SocketSend(g_reply, bytes, (uint)length) != length)
+        {
+         //--- Not delivered: the app is gone, and the next tick opens the connection again.
+         Say("could not answer the app - connecting again");
+         CloseSocket();
+        }
       return;
      }
    WriteOut(r.id + ".res", json);
@@ -203,6 +209,15 @@ void Refuse(const Request &r, const string code, const string message)
 //+------------------------------------------------------------------+
 //| The socket the app may use instead of files                      |
 //+------------------------------------------------------------------+
+//--- What the chart says about the connection, so a failure can be read off it.
+void Say(const string text)
+  {
+   if(g_state == text)
+      return;
+   g_state = text;
+   Comment("PhoneBridge ", BRIDGE_VERSION, "\n", text);
+  }
+
 //--- Opens the connection to the app and keeps it open.
 //--- MetaTrader's socket API has no listen and no accept: an expert can open a connection, never
 //--- wait for one. So the app listens on the port and this expert is the one that connects, as
@@ -216,11 +231,14 @@ bool OpenSocket()
       return false;
    if(!SocketConnect(opened, SOCKET_HOST, SOCKET_PORT, CONNECT_TIMEOUT_MS))
      {
+      int why = GetLastError();
       SocketClose(opened);
+      Say("waiting for the app on 127.0.0.1:" + IntegerToString(SOCKET_PORT) + " (error " + IntegerToString(why) + ")");
       return false;
      }
    g_sock = opened;
    g_lastByte = GetTickCount64();
+   Say("connected to the app on 127.0.0.1:" + IntegerToString(SOCKET_PORT));
    return true;
   }
 
@@ -277,6 +295,7 @@ void ServeSocket()
    //--- means the app went away, and a connection to something gone is closed and opened again.
    if(GetTickCount64() - g_lastByte > SOCKET_IDLE_MS)
      {
+      Say("the app went away - connecting again");
       CloseSocket();
       return;
      }
@@ -284,6 +303,7 @@ void ServeSocket()
    int got = SocketRead(g_sock, chunk, 8192, 0);
    if(got < 0)
      {
+      Say("the app went away - connecting again");
       CloseSocket();
       return;
      }

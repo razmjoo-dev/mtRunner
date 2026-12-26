@@ -5,8 +5,6 @@ import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.Executors
-import java.util.concurrent.ScheduledFuture
-import java.util.concurrent.TimeUnit
 
 /**
  * MetaTrader, as the trading page sees it.
@@ -25,9 +23,6 @@ object HiddenTerminal {
     }
 
     private const val TAG = "HiddenTerminal"
-    /** How long to wait for the terminal's first word before saying it is not there. */
-    private const val START_LIMIT_MS = 20_000L
-
     private enum class Phase { STOPPED, STARTING, RUNNING }
 
     // Everything below is changed on this one thread.
@@ -36,8 +31,6 @@ object HiddenTerminal {
     @Volatile private var bridge: SocketBridge? = null
     @Volatile private var problem = ""
     @Volatile var listener: Listener? = null
-    private var startedAt = 0L
-    private var watch: ScheduledFuture<*>? = null
 
     @JvmStatic
     val isActive: Boolean get() = phase != Phase.STOPPED
@@ -56,6 +49,10 @@ object HiddenTerminal {
         .put("server", "")
         .put("problem", problem)
         .put("journal", JSONArray())
+        .put("listening", bridge != null)
+        .put("connected", bridge?.connected == true)
+        .put("answered", bridge?.answered == true)
+        .put("port", SocketBridge.PORT)
         .toString()
 
     private fun tell(context: Context) = listener?.onState(state(context))
@@ -74,7 +71,6 @@ object HiddenTerminal {
         worker.execute {
             if (phase != Phase.STOPPED) return@execute
             problem = ""
-            startedAt = System.currentTimeMillis()
             phase = Phase.STARTING
             val socket = SocketBridge(object : SocketBridge.Listener {
                 override fun onLive(json: String) {
@@ -91,17 +87,7 @@ object HiddenTerminal {
             })
             bridge = socket
             tell(app)
-            watch = worker.scheduleWithFixedDelay({ check(app) }, 1, 1, TimeUnit.SECONDS)
             socket.open()
-        }
-    }
-
-    /** Once a second: whether the terminal has said anything at all yet. */
-    private fun check(app: Context) {
-        if (phase != Phase.STARTING) return
-        if (System.currentTimeMillis() - startedAt > START_LIMIT_MS) {
-            Log.d(TAG, "No answer from the terminal")
-            end(app, "no_answer")
         }
     }
 
@@ -114,8 +100,6 @@ object HiddenTerminal {
     }
 
     private fun end(app: Context, why: String) {
-        watch?.cancel(false)
-        watch = null
         bridge?.close()
         bridge = null
         phase = Phase.STOPPED

@@ -82,12 +82,22 @@ export class ConnectScreen {
     if (!this.since) this.since = Date.now();
     const seconds = Math.round((Date.now() - this.since) / 1000);
     const refused = state.journal.find((line) => /authorization .*failed|invalid account/i.test(line));
-    const step = state.phase === 'starting' || !live ? 'متاتریدر در پس‌زمینه بالا می‌آید…' : live.connected ? 'نمادها خوانده می‌شوند…' : 'ورود به حساب…';
+    const step = state.phase === 'starting' || !live
+      ? state.listening === false
+        ? 'پورت باز نشد.'
+        : state.answered
+          ? 'اکسپرت جواب داد؛ نمادها خوانده می‌شوند…'
+          : state.connected
+            ? 'اکسپرت وصل شد ولی جوابی نفرستاد.'
+            : `منتظر اکسپرت روی پورت ${state.port ?? 5500}…`
+      : live.connected ? 'نمادها خوانده می‌شوند…' : 'ورود به حساب…';
     put(
       this.progress,
       h('div', { class: 'spinner' }),
       h('p', {}, step, ' ', ltr(`${seconds}s`)),
       refused && h('p', { class: 'note bad' }, 'سرور ورود را نپذیرفت. شمارهٔ حساب، رمز و سرور را بررسی کنید.'),
+      state.phase === 'starting' && state.listening && !state.connected && h('p', { class: 'note' }, 'اپلیکیشن روی پورت ۵۵۰۰ منتظر است. اکسپرت را در متاتریدر (ویندوزی که در وینلیتور اجرا می‌شود) به چارت وصل کنید.'),
+      state.phase === 'starting' && state.connected && !state.answered && h('p', { class: 'note bad' }, 'اتصال برقرار شد ولی اکسپرت چیزی نفرستاد. لاگ اکسپرت را ببینید.'),
       !refused && seconds * 1000 > LOGIN_LIMIT_MS && h('p', { class: 'note bad' }, 'هنوز وصل نشده است. اینترنت و نام سرور را بررسی کنید؛ متاتریدر سروری را که نمی‌شناسد بی‌صدا رها می‌کند. در این حالت یا نسخهٔ متاتریدرِ خود بروکر را نصب کنید، یا یک بار متاتریدر را از صفحهٔ برنامه‌ها باز کنید و بروکر را در «Open an Account» جست‌وجو کنید.'),
       state.journal.length > 0 && h('div', { class: 'console', dir: 'ltr' }, ...state.journal.slice(-6).map((line) => h('div', {}, line))),
       h('button', { class: 'wide', onclick: () => native.stop() }, 'توقف و ویرایش'),
