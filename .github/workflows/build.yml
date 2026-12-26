@@ -27,7 +27,8 @@ jobs:
             sleep 20
           done
           if [ $code -ne 0 ]; then
-            msg=$(grep -A18 "What went wrong" build.log | head -24 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            msg=$(grep -E "^e: |error: " build.log | head -20 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
+            [ -n "$msg" ] || msg=$(grep -A18 "What went wrong" build.log | head -24 | tr '\n' ' ' | sed 's/%/%25/g; s/\r/%0D/g')
             echo "::error::${msg:0:2500}"
             echo "### build" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
