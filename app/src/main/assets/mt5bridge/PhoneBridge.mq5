@@ -72,7 +72,7 @@ int OnInit()
    FolderCreate("bridge\\in");
    FolderCreate("bridge\\out");
    if(!OpenSocket())
-      Print("PhoneBridge: no socket on port ", SOCKET_PORT, " (error ", GetLastError(), ")");
+      Print("PhoneBridge: the app is not listening on port ", SOCKET_PORT, " yet (error ", GetLastError(), ") - connecting again");
    if(!EventSetMillisecondTimer(TIMER_MS))
       return INIT_FAILED;
    WriteLive(true);
