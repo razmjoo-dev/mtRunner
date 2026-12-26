@@ -4,19 +4,24 @@
 //| screen: price history, live bars and quotes, the account, orders |
 //| and positions.                                                   |
 //|                                                                  |
-//| It talks through files in MQL5\Files\bridge, so the terminal     |
-//| needs no allowed web address and no DLL:                         |
-//|   in\<n>.req    one request, "key=value" lines                   |
-//|   out\<n>.res   its answer, JSON                                 |
-//|   out\live.json what is true now, JSON, written when it changes  |
-//| Every file is written under another name and renamed when it is  |
-//| whole, so a reader never sees half of one.                       |
+//| It talks to the app in one of two ways:                          |
+//|   - a socket on 127.0.0.1:5500, for a terminal that runs in its   |
+//|     own Winlator, outside the app. The app connects, sends a      |
+//|     request as "key=value" lines ended by an empty line, and      |
+//|     reads the answer as one JSON document ended by an empty line. |
+//|   - files in MQL5\Files\bridge, for a terminal the app runs      |
+//|     itself: in\<n>.req one request, out\<n>.res its answer,       |
+//|     out\live.json what is true now, written when it changes.      |
+//| A file is written under another name and renamed when it is       |
+//| whole, so a reader never sees half of one.                        |
 //+------------------------------------------------------------------+
 #property copyright "MT5 Runner"
 #property version   "1.00"
 #property strict
 
 #define BRIDGE_VERSION   1
+#define SOCKET_HOST      "127.0.0.1"
+#define SOCKET_PORT      5500
 #define IN_DIR           "bridge\\in\\"
 #define OUT_DIR          "bridge\\out\\"
 #define TIMER_MS         40
@@ -53,6 +58,10 @@ string   g_last = "";
 ulong    g_lastWrite = 0, g_lastLook = 0;
 long     g_count = 0;
 string   g_doneIds[], g_doneResults[];   // trade requests done already, by the app's own id
+int      g_listener = INVALID_HANDLE;    // the socket the app connects to
+int      g_client   = INVALID_HANDLE;    // the app's connection
+int      g_reply    = INVALID_HANDLE;    // where an answer goes now: a socket, or none for files
+uchar    g_buffer[];                     // bytes of a request read so far
 
 //+------------------------------------------------------------------+
 int OnInit()
@@ -60,6 +69,9 @@ int OnInit()
    FolderCreate("bridge");
    FolderCreate("bridge\\in");
    FolderCreate("bridge\\out");
+   g_listener = SocketListen(SOCKET_HOST, SOCKET_PORT);
+   if(g_listener == INVALID_HANDLE)
+      Print("PhoneBridge: no socket on ", SOCKET_HOST, ":", SOCKET_PORT, " (error ", GetLastError(), ")");
    if(!EventSetMillisecondTimer(TIMER_MS))
       return INIT_FAILED;
    WriteLive(true);
@@ -69,6 +81,12 @@ int OnInit()
 void OnDeinit(const int reason)
   {
    EventKillTimer();
+   if(g_client != INVALID_HANDLE)
+      SocketClose(g_client);
+   if(g_listener != INVALID_HANDLE)
+      SocketClose(g_listener);
+   g_client = INVALID_HANDLE;
+   g_listener = INVALID_HANDLE;
   }
 
 void OnTick() { WriteLive(false); }
@@ -76,6 +94,7 @@ void OnTrade() { WriteLive(true); }
 
 void OnTimer()
   {
+   ServeSocket();
    ReadRequests();
    RetryWaiting();
    WriteLive(false);
@@ -160,11 +179,119 @@ void WriteOut(const string name, const string text)
    Publish(handle, name);
   }
 
-void Answer(const Request &r, const string body) { WriteOut(r.id + ".res", "{\"ok\":true," + body + "}"); }
+//--- One answer, to the socket that asked or to a file.
+void Reply(const Request &r, const string json)
+  {
+   if(g_reply != INVALID_HANDLE)
+     {
+      uchar bytes[];
+      int length = StringToCharArray(json + "\r\n\r\n", bytes, 0, WHOLE_ARRAY, CP_UTF8);
+      if(length > 0)
+         SocketWrite(g_reply, bytes, length);
+      return;
+     }
+   WriteOut(r.id + ".res", json);
+  }
+
+void Answer(const Request &r, const string body) { Reply(r, "{\"ok\":true," + body + "}"); }
 
 void Refuse(const Request &r, const string code, const string message)
   {
-   WriteOut(r.id + ".res", "{\"ok\":false,\"code\":" + Q(code) + ",\"error\":" + Q(message) + "}");
+   Reply(r, "{\"ok\":false,\"code\":" + Q(code) + ",\"error\":" + Q(message) + "}");
+  }
+
+//+------------------------------------------------------------------+
+//| The socket the app may use instead of files                      |
+//+------------------------------------------------------------------+
+//--- Where an empty line ends: the end of a request. -1 while there is none.
+int BlankLine(const uchar &bytes[], const int count)
+  {
+   for(int i = 0; i + 1 < count; i++)
+     {
+      if(bytes[i] == 10 && bytes[i + 1] == 10)
+         return i + 2;
+      if(i + 3 < count && bytes[i] == 13 && bytes[i + 1] == 10 && bytes[i + 2] == 13 && bytes[i + 3] == 10)
+         return i + 4;
+     }
+   return -1;
+  }
+
+//--- The "key=value" lines of a request.
+void ReadText(const string text, Request &r)
+  {
+   string lines[];
+   int n = StringSplit(text, '\n', lines);
+   for(int i = 0; i < n; i++)
+     {
+      string line = lines[i];
+      StringReplace(line, "\r", "");
+      if(StringLen(line) == 0)
+         continue;
+      int cut = StringFind(line, "=");
+      if(cut <= 0)
+         continue;
+      int k = ArraySize(r.keys);
+      ArrayResize(r.keys, k + 1, 16);
+      ArrayResize(r.values, k + 1, 16);
+      r.keys[k] = StringSubstr(line, 0, cut);
+      r.values[k] = StringSubstr(line, cut + 1);
+     }
+  }
+
+//--- One app at a time: the first connection is served until it goes away.
+void ServeSocket()
+  {
+   if(g_listener == INVALID_HANDLE)
+     {
+      g_listener = SocketListen(SOCKET_HOST, SOCKET_PORT);
+      if(g_listener == INVALID_HANDLE)
+         return;
+     }
+   if(g_client == INVALID_HANDLE)
+     {
+      int accepted = SocketAccept(g_listener);
+      if(accepted == INVALID_HANDLE)
+         return;
+      g_client = accepted;
+      ArrayResize(g_buffer, 0);
+      return;
+     }
+   uchar chunk[];
+   int got = SocketRead(g_client, chunk, 8192, 0);
+   if(got < 0)
+     {
+      SocketClose(g_client);
+      g_client = INVALID_HANDLE;
+      ArrayResize(g_buffer, 0);
+      return;
+     }
+   if(got == 0)
+      return;
+   int have = ArraySize(g_buffer);
+   ArrayResize(g_buffer, have + got, 65536);
+   for(int i = 0; i < got; i++)
+      g_buffer[have + i] = chunk[i];
+   while(true)
+     {
+      int end = BlankLine(g_buffer, ArraySize(g_buffer));
+      if(end < 0)
+         break;
+      uchar line[];
+      ArrayResize(line, end, 8192);
+      for(int i = 0; i < end; i++)
+         line[i] = g_buffer[i];
+      int rest = ArraySize(g_buffer) - end;
+      for(int i = 0; i < rest; i++)
+         g_buffer[i] = g_buffer[end + i];
+      ArrayResize(g_buffer, rest, 65536);
+      Request r;
+      ReadText(CharArrayToString(line), r);
+      r.id = "sock";
+      r.deadline = GetTickCount64() + HISTORY_WAIT_MS;
+      g_reply = g_client;
+      Handle(r);
+      g_reply = INVALID_HANDLE;
+     }
   }
 
 void ReadRequests()
@@ -238,6 +365,8 @@ void Handle(const Request &r)
       WriteOut(r.id + ".res", "{\"ok\":true}");
       TerminalClose(0);
      }
+   else if(op == "live")
+      Live_(r);
    else if(op == "symbol")
       SymbolSpec(r);
    else if(op == "watch")
@@ -253,6 +382,16 @@ void Handle(const Request &r)
       Trade(r, op);
    else
       Refuse(r, "unknown", "Unknown request: " + op);
+  }
+
+//--- What is true now, for an app that asks for it instead of watching a file.
+void Live_(const Request &r)
+  {
+   string text = Live();
+   g_count++;
+   g_last = text;
+   g_lastWrite = GetTickCount64();
+   Reply(r, StringFormat("{\"ok\":true,\"n\":%I64d,\"time\":%I64d,\"clock\":%I64d,%s}", g_count, (long)TimeGMT(), (long)TimeTradeServer(), text));
   }
 
 void Hello(const Request &r)

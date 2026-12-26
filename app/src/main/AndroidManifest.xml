@@ -61,23 +61,25 @@
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation"
             android:exported="false" />
 
+        <!-- The app is only the screen: it opens on the chart, and MetaTrader runs where the
+             user put it, in a Winlator installed separately. -->
         <activity
             android:name="com.winlator.cmod.mt5.Mt5HomeActivity"
             android:theme="@style/AppTheme.Dark"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN"/>
-                <category android:name="android.intent.category.LAUNCHER"/>
-            </intent-filter>
-        </activity>
+            android:exported="false" />
 
         <activity
             android:name="com.winlator.cmod.mt5.TradeActivity"
             android:theme="@style/AppTheme.Dark"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|smallestScreenSize|density|navigation|uiMode|locale|layoutDirection"
-            android:exported="false" />
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
 
         <activity
             android:name="com.winlator.cmod.MainActivity"
